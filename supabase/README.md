@@ -24,6 +24,22 @@ Via CLI: `supabase db push` then `supabase functions deploy analyze`.
 
 Required function secret: `ANTHROPIC_API_KEY` (plus the auto-injected `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`).
 
-## Still to verify (were pending MCP approval)
-- Confirm `delete-account` purges the `selfies` storage objects, not just DB rows.
-- Run security + performance advisors after the migration.
+## Deployment status
+
+Applied to prod `knffwcnlwphwdzdpvmmf` on 2026-07-07:
+- Migration `glowth_phase1_scoring_quota` ✅
+- Migration `glowth_phase1_lock_rpc_grants` ✅ (revokes the quota RPCs from anon/authenticated)
+- Edge Function `analyze` **v3** ✅ (verify_jwt: true)
+
+## Verified
+- `delete-account` **does** purge the user's `selfies` storage objects before deleting the user (cascade drops profiles + scans). RGPD-compliant.
+- Security advisors clean after deploy, except the intentional/minor items below.
+
+## Known advisor notices (accepted / minor)
+- `scan_quota` RLS enabled with no policy — **intended**: clients must never touch the ledger; only the service role (bypasses RLS) does.
+- Anonymous access policies on `profiles` / `scans` / `storage.objects` — **intended**: scan-first onboarding uses anonymous sign-in; every policy is scoped to the user's own rows via `auth.uid()`.
+- Leaked-password protection disabled — enable in Dashboard → Auth → Policies (one click) before public launch.
+
+## Minor follow-ups (not blocking)
+- `delete-account` lists storage with the default page size (100). Fine for weekly scans; paginate if a user could exceed ~100 selfies.
+- Client-side image downscale (~1024px) still recommended to cut API cost/latency — belongs in the front-end capture screen.
