@@ -1,0 +1,10 @@
+# Glowth web app is served from web/. The legacy Summit files at the repo root
+# are not published.
+[build]
+  publish = "web"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "SAMEORIGIN"
+    Referrer-Policy = "strict-origin-when-cross-origin"

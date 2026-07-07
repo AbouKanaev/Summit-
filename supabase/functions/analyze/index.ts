@@ -15,6 +15,17 @@ const SCAN_COOLDOWN_SECONDS = 20;
 // so the trend is not polluted. quality_ok=false is the absolute floor above this.
 const QUALITY_FLOOR = 35;
 
+// Called from the browser web app, so we must answer CORS preflight and echo
+// the headers on every response.
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...CORS } });
+}
+
 type ImagePart = { type: 'image'; source: { type: 'base64'; media_type: string; data: string } };
 
 function toBase64(buf: Uint8Array): string {
@@ -67,6 +78,7 @@ function validate(r: Record<string, unknown>): void {
 }
 
 Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   const admin = createClient(SB_URL, SB_SERVICE);
   let slotId: string | null = null;
   try {
@@ -75,16 +87,16 @@ Deno.serve(async (req) => {
       global: { headers: { Authorization: authHeader } },
     });
     const { data: userData, error: userErr } = await userClient.auth.getUser();
-    if (userErr || !userData.user) return Response.json({ error: 'unauthorized' }, { status: 401 });
+    if (userErr || !userData.user) return json({ error: 'unauthorized' }, 401);
     const userId = userData.user.id;
 
     const { imagePath, locale } = await req.json();
     if (typeof imagePath !== 'string') {
-      return Response.json({ error: 'invalid imagePath' }, { status: 400 });
+      return json({ error: 'invalid imagePath' }, 400);
     }
     const normalized = imagePath.split('/').filter((seg) => seg !== '' && seg !== '.').join('/');
     if (normalized.includes('..') || !normalized.startsWith(`${userId}/`)) {
-      return Response.json({ error: 'invalid imagePath' }, { status: 400 });
+      return json({ error: 'invalid imagePath' }, 400);
     }
 
     // Rate limit atomically BEFORE spending an API call. Consumes a slot; released
@@ -94,7 +106,7 @@ Deno.serve(async (req) => {
     });
     if (rlErr) {
       if ((rlErr.message ?? '').includes('rate_limited')) {
-        return Response.json({ error: 'rate_limited' }, { status: 429 });
+        return json({ error: 'rate_limited' }, 429);
       }
       throw rlErr;
     }
@@ -114,9 +126,9 @@ Deno.serve(async (req) => {
       : null;
 
     const { data: img, error: imgErr } = await admin.storage.from('selfies').download(normalized);
-    if (imgErr || !img) return Response.json({ error: 'image not found' }, { status: 404 });
+    if (imgErr || !img) return json({ error: 'image not found' }, 404);
     const buf = new Uint8Array(await img.arrayBuffer());
-    if (buf.length > 10_000_000) return Response.json({ error: 'image_too_large' }, { status: 400 });
+    if (buf.length > 10_000_000) return json({ error: 'image_too_large' }, 400);
 
     const images: ImagePart[] = [];
     // Reference image first (if the previous scan was good enough to compare against).
@@ -137,7 +149,7 @@ Deno.serve(async (req) => {
       // Bad photo: user's input, keep the slot consumed (protects the API from
       // bad-photo spam) but store nothing so the trend stays clean.
       slotId = null;
-      return Response.json({ quality_ok: false, quality_reason: result.quality_reason ?? '', quality_score: result.quality_score ?? 0 }, { status: 200 });
+      return json({ quality_ok: false, quality_reason: result.quality_reason ?? '', quality_score: result.quality_score ?? 0 }, 200);
     }
     validate(result);
 
@@ -163,10 +175,10 @@ Deno.serve(async (req) => {
     if (insErr) throw insErr;
 
     slotId = null; // successful analysis: keep the slot consumed
-    return Response.json({ quality_ok: true, scan, tip_of_week: result.tip_of_week }, { status: 200 });
+    return json({ quality_ok: true, scan, tip_of_week: result.tip_of_week }, 200);
   } catch (e) {
     console.error(e);
     if (slotId) await admin.rpc('release_scan_slot', { p_slot_id: slotId }).catch(() => {});
-    return Response.json({ error: 'analysis_failed' }, { status: 500 });
+    return json({ error: 'analysis_failed' }, 500);
   }
 });
